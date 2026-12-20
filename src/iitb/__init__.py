@@ -2,7 +2,7 @@
 
 This package is the shell and nothing more: the command tree, the help text,
 the output envelope, and the error-code registry. Every implementation lives
-in the private `iitb_core` package, which this one imports and never
+in the public `iitb_core` package, which this one imports and never
 inspects.
 """
 

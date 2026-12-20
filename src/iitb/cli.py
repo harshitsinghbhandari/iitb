@@ -385,7 +385,7 @@ Expired sessions are restored automatically. You will not normally see exit
 anything to make a command work. If a command still fails after that, it is
 a bug, not something the operator can fix by hand.
 
-Reporting a failure: email dev@theharshitsingh.com. Do not open a GitHub
+Reporting a failure: email harshitsingh@iitb.ac.in. Do not open a GitHub
 issue and do not paste the output into one. A useful report contains portal
 data, and a GitHub issue is public and permanent.
 
@@ -517,7 +517,7 @@ Expired sessions are restored automatically. You will not normally see exit
 anything to make a command work. If a command still fails after that, it is
 a bug, not something the operator can fix by hand.
 
-Reporting a failure: email dev@theharshitsingh.com. Do not open a GitHub
+Reporting a failure: email harshitsingh@iitb.ac.in. Do not open a GitHub
 issue and do not paste the output into one. A useful report contains portal
 data, and a GitHub issue is public and permanent.
 
@@ -780,7 +780,7 @@ wrote, and the files they attached. Do not write a subject, an address, a
 body or an attachment name into a repository, an issue, a pull request, or
 any shared log. Report what the operator asked about and nothing more.
 
-Reporting a failure: email dev@theharshitsingh.com. Do not open a GitHub
+Reporting a failure: email harshitsingh@iitb.ac.in. Do not open a GitHub
 issue and do not paste the output into one. A useful report contains somebody
 else's mail, and a GitHub issue is public and permanent.
 """
@@ -1082,14 +1082,14 @@ this command.
 VERIFY_HELP = """
 usage: iitb verify
 
-Report who this build of iitb was made for, and the terms it was given on.
+Report optional descriptive build labels and package versions.
 
   {"ok": true, "data": {"iitb": "<version>", "license": "...",
-                        "permissions": "...", "for": "<recipient>",
+                        "permissions": "...", "for": "<label>",
                         "built_by": "..."}}
 
-A build handed to someone is stamped with their name at build time. A copy
-installed from source carries no stamp, and says so with "license",
+Build labels describe an output; they do not grant access or change licensing.
+A source install carries no stamp, and says so with "license",
 "permissions" and "for" all null rather than by failing.
 """
 

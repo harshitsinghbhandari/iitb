@@ -1,19 +1,16 @@
 # iitb
 
-> ### This repository is the open shell only. It is not usable on its own.
->
-> Everything the portals actually need lives in `iitb-core`, a separate
-> protected runtime. `iitb-core` is not publicly available, it is not
-> distributed here, and it is not on PyPI or any other index. Without it this
-> CLI does not function: every portal command answers error 498 `core_missing`
-> at exit 4, which is a clean refusal rather than a crash. `pip install iitb`
-> does not give you a working tool. Nothing in this repo will change that.
->
-> A binarized `iitb-core` may be granted to people affiliated with IIT Bombay
-> who write in, solely at the author's discretion. That discretion is
-> absolute: asking is not a claim on it, there is no queue, and there is no
-> timeline. The address is dev@theharshitsingh.com, which is also the only
-> contact address for this project.
+The CLI uses the public [iitb-core](https://github.com/harshitsinghbhandari/iitb-core) runtime.
+Clone both repositories (or your forks), then install them together:
+
+```sh
+git clone https://github.com/harshitsinghbhandari/iitb.git
+git clone https://github.com/harshitsinghbhandari/iitb-core.git
+python3 -m venv .venv
+.venv/bin/python -m pip install ./iitb-core ./iitb
+```
+
+See the core repository's [build instructions](https://github.com/harshitsinghbhandari/iitb-core/blob/main/BUILD.md) for standalone binaries.
 
 An agent-first command line over the IIT Bombay portals: placements, Moodle,
 and mail. Everything prints one JSON object on stdout and nothing else, so an
@@ -26,9 +23,7 @@ never sends, deletes, moves or files an email. Reading a message does not even
 mark it read. That is a property of the whole surface rather than a default:
 there is no flag anywhere that turns writing on.
 
-**What is here is the shape of the CLI**, which is the part worth reading and
-the part worth copying: the command tree, the help text, the output envelope
-and the error-code registry, and nothing about the portals themselves.
+This repository contains the command tree, help text, output envelope and error registry. Portal implementations live in the public core.
 
 ## The envelope
 
@@ -113,17 +108,7 @@ iitb --help
 
 ## Running it
 
-The shell is argparse plus one import of `iitb-core`, and `iitb-core` is
-protected: it is not on PyPI, not on any public index, and not distributed. So
-`pip install iitb` will not give you a working CLI, and nothing here pretends
-otherwise. The dependency is declared because it is real, not because it
-resolves. Obtaining a core at all is the notice at the top of this file.
-
-With the core present, the shell installs against it:
-
-```
-uv tool install --editable ./iitb --with-editable <path to the core>
-```
+Install both source packages using the commands above. Use compatible shell and core revisions.
 
 Without the core, every portal command answers error 498 `core_missing` at
 exit 4, which is the honest result rather than a crash. `--help` and the
@@ -152,7 +137,7 @@ honestly.
 ```
 src/iitb/cli.py      the command tree, the help text, dispatch
 src/iitb/errors.py   the error-code registry: code, name, exit code, message
-src/iitb/core.py     the one seam into the private core
+src/iitb/core.py     the one seam into the implementation core
 src/iitb/config.py   settings under ~/.config/iitb/
 src/iitb/metrics.py  the local run counter under ~/.config/iitb/
 ```
@@ -163,7 +148,7 @@ core does, only how to ask it and how to report what came back.
 
 ## Reporting a failure
 
-Email dev@theharshitsingh.com. Do not open a GitHub issue and do not paste
+Email harshitsingh@iitb.ac.in. Do not open a GitHub issue and do not paste
 command output into one: a useful report contains portal data, and an issue
 is public and permanent.
 

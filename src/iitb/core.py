@@ -1,4 +1,4 @@
-"""The one seam between this public shell and the private implementation core.
+"""The one seam between this public shell and the implementation core.
 
 Everything portal-specific lives in `iitb_core`. This module does four
 things and nothing else:
