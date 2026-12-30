@@ -48,6 +48,7 @@ Block reservations::
     270-289  mail usage       (reserved; examined and deliberately empty)
     300-329  asc operations
     330-349  asc usage        (reserved; examined and deliberately empty)
+    350-369  course enrollment (350-354 defined, 355-369 free)
     497-499  core
 
 Moodle was reserved 140-169 and defined 140-149. Mail took 150-169 out of the
@@ -504,6 +505,22 @@ REGISTRY: dict[int, tuple[str, int, str]] = {
           "The shared ASC daily request ceiling was reached. The detail reports the active ceiling. Resume tomorrow."),
     313: ("asc_page_redirected", 1,
           "ASC redirected this read to another page. The detail identifies the redirect or account access restriction."),
+    # Course enrollment, 350 to 369. A closed window and unpaid dues are data.
+    350: (
+        "enrollment_session_recovery_failed", 1,
+        "Could not renew the enrollment portal session. The operator does not "
+        "need to sign in; try again, and report it if it continues.",
+    ),
+    351: ("enrollment_unreachable", 1,
+          "Could not reach the enrollment portal. It answers only on campus wifi "
+          "or the institute VPN. Signing in will not help."),
+    352: ("enrollment_http_error", 1,
+          "The enrollment portal answered with an error. Try again later."),
+    353: ("enrollment_response_unexpected", 1,
+          "The enrollment portal returned something this version cannot read. Report it."),
+    354: ("enrollment_course_not_found", 1,
+          "No such course or section is running this term. Search with "
+          "`iitb enrollment courses --search`."),
     497: (
         "core_incompatible",
         4,

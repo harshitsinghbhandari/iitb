@@ -64,6 +64,9 @@ Reporting a failure: email harshitsingh@iitb.ac.in. Do not open a GitHub
 issue and do not paste the output into one. A useful report contains the
 operator's academic record, and a GitHub issue is public and permanent.
 
+For enrollment in the coming term, including waitlists, see
+`iitb enrollment --help`. It uses the IITB single sign-on, not this sign-in.
+
 Read commands fetch live. Export writes a local CSV and checkpoint so a
 collection can resume without repeating completed detail requests.
 

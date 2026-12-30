@@ -39,7 +39,7 @@ from datetime import date, datetime, timezone
 from importlib import metadata
 
 from . import config, core, metrics
-from . import asc_help
+from . import asc_help, enrollment_help
 from .errors import CliError
 
 # ----------------------------------------------------------------------
@@ -62,6 +62,8 @@ commands:
   mail         Read the operator's IITB email: folders, messages, and the
                files attached to them.
   asc          Read the operator's academic record and ASC reference tables.
+  enrollment   Read course enrollment for the coming term: the window, the
+               operator's courses and waitlists, and what is on offer.
   downloads    Download a file by url using the operator's own identity, and
                configure where downloaded files are written.
   metrics      Report how many times each iitb command has been run on this
@@ -107,6 +109,7 @@ Where to start:
   iitb moodle --help         the moodle command tree
   iitb mail --help           the mail command tree
   iitb asc --help            the academic record command tree
+  iitb enrollment --help     the course enrollment command tree
   iitb downloads --help      download a file by url, set where files land
   iitb metrics               how often each command has been run here
   iitb version               which versions are installed
@@ -1340,6 +1343,7 @@ PLACEMENTS = "iitb_core.placements"
 MOODLE = "iitb_core.moodle"
 MAIL = "iitb_core.mail"
 ASC = "iitb_core.asc"
+ENROLLMENT = "iitb_core.enrollment"
 DOWNLOADS = "iitb_core.downloads"
 
 
@@ -1882,6 +1886,7 @@ def build_parser() -> Parser:
     _build_moodle(top)
     _build_mail(top)
     _build_asc(top)
+    _build_enrollment(top)
     _build_downloads(top)
 
     # The readout does not count itself, which is what `command_path=None`
@@ -2056,6 +2061,34 @@ def _build_mail(top) -> None:
     hidden(fetch, "--mailbox", metavar="NAME", default=DEFAULT_MAILBOX)
     hidden(fetch, "--out", metavar="PATH", default=None)
     hidden(fetch, "--force", action="store_true")
+
+
+def _build_enrollment(top) -> None:
+    enrollment = make(top, "enrollment", enrollment_help.ENROLLMENT_HELP)
+    sub = commands(enrollment, "subcommand")
+    make(sub, "status", enrollment_help.ENROLLMENT_STATUS_HELP,
+         lambda args: core.call(ENROLLMENT, "status"))
+    make(sub, "waitlist", enrollment_help.ENROLLMENT_WAITLIST_HELP,
+         lambda args: core.call(ENROLLMENT, "waitlist"))
+
+    courses = make(sub, "courses", enrollment_help.ENROLLMENT_COURSES_HELP,
+                   lambda args: core.call(ENROLLMENT, "courses", search=args.search,
+                                          slot=args.slot, type=args.type,
+                                          section=args.section))
+    hidden(courses, "--search", metavar="TEXT", default=None)
+    hidden(courses, "--slot", metavar="SLOT", default=None)
+    hidden(courses, "--type", metavar="TYPE", default=None)
+    hidden(courses, "--section", metavar="S", default=None)
+
+    check = make(sub, "check", enrollment_help.ENROLLMENT_CHECK_HELP,
+                 lambda args: core.call(ENROLLMENT, "check", code=args.code,
+                                        section=args.section))
+    hidden(check, "code", metavar="<code>")
+    hidden(check, "--section", metavar="S", default=None)
+
+    history = make(sub, "history", enrollment_help.ENROLLMENT_HISTORY_HELP,
+                   lambda args: core.call(ENROLLMENT, "history", course=args.course))
+    hidden(history, "--course", metavar="CODE", default=None)
 
 
 def _build_asc(top) -> None:

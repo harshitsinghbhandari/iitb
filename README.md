@@ -13,12 +13,13 @@ python3 -m venv .venv
 See the core repository's [build instructions](https://github.com/harshitsinghbhandari/iitb-core/blob/main/BUILD.md) for standalone binaries.
 
 An agent-first command line over the IIT Bombay portals: placements, Moodle,
-and mail. Everything prints one JSON object on stdout and nothing else, so an
+mail, the academic record and course enrollment. Everything prints one JSON object on stdout and nothing else, so an
 agent never has to parse prose.
 
 **It only reads.** No command in this CLI changes anything on an IITB server.
 It never applies to a job or withdraws an application, never starts a quiz
-attempt, submits an assignment, posts in a forum or marks anything done, and
+attempt, submits an assignment, posts in a forum or marks anything done, never
+enrolls in or drops a course, and
 never sends, deletes, moves or files an email. Reading a message does not even
 mark it read. That is a property of the whole surface rather than a default:
 there is no flag anywhere that turns writing on.
@@ -81,6 +82,7 @@ iitb browser     start, attach, status, sso-status, stop, login
 iitb placements  jobs, job, deadlines, applications, blog posts, blog post
 iitb moodle      courses, course, deadlines, grades, fetch
 iitb mail        login, mailboxes, list, read, fetch
+iitb enrollment  status, waitlist, courses, check, history
 iitb downloads   fetch, set-default
 iitb metrics
 iitb version
@@ -95,6 +97,8 @@ iitb placements jobs --status open --company acme
 iitb moodle deadlines --announcements 10
 iitb moodle course "XX 101" --no-content
 iitb mail list --unseen --since 2026-08-01
+iitb enrollment courses --slot 5 --type theory
+iitb enrollment check "XX 101"
 iitb downloads fetch <the url of a file only you can open>
 ```
 
