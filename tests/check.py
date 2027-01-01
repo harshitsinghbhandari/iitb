@@ -233,6 +233,11 @@ check(
 
 for class_name, expected in [
     ("ASCPageRedirected", 313),
+    ("EnrollmentSessionRecoveryFailed", 350),
+    ("EnrollmentUnreachable", 351),
+    ("EnrollmentHTTPError", 352),
+    ("EnrollmentResponseUnexpected", 353),
+    ("EnrollmentCourseNotFound", 354),
     ("BrowserUnavailable", 104),
     ("SSOCheckFailed", 170),
     # A subclass of BrowserUnavailable in the core, and still its own code
@@ -652,7 +657,7 @@ def leaves(parser, path=()):
 
 
 tree = list(leaves(cli.build_parser()))
-check(len(tree) == 43, f"the tree has {len(tree)} leaves, expected 43")
+check(len(tree) == 48, f"the tree has {len(tree)} leaves, expected 48")
 for path in tree:
     status, text = run(*path, "--help")
     check(status == 0, f"iitb {' '.join(path)} --help: exit {status} != 0")
@@ -984,6 +989,11 @@ with tempfile.TemporaryDirectory() as home:
             ("asc", "prereqs"): ["asc", "prereqs"],
             ("asc", "criteria"): ["asc", "criteria"],
             ("asc", "export"): ["asc", "export", "running-courses", "--out", elsewhere],
+            ("enrollment", "status"): ["enrollment", "status"],
+            ("enrollment", "waitlist"): ["enrollment", "waitlist"],
+            ("enrollment", "courses"): ["enrollment", "courses", "--search", "a-private-phrase"],
+            ("enrollment", "check"): ["enrollment", "check", "XX 101"],
+            ("enrollment", "history"): ["enrollment", "history"],
             ("downloads", "set-default"): ["downloads", "set-default", elsewhere],
             ("downloads", "fetch"): [
                 "downloads", "fetch", "scheme://host/a%20file.pdf",
@@ -1345,6 +1355,28 @@ for command in ("catalog", "export"):
     check("10,000" in help_text and "one daily request counter" in help_text,
           f"{command} help omits the shared daily budget")
 check("--brief" in cli.asc_help.ASC_CATALOG_HELP, "catalog help omits --brief")
+
+check("iitb enrollment --help" in cli.asc_help.ASC_ROOT_HELP, "asc help omits enrollment")
+
+# Enrollment options cross the seam under the names core uses.
+enrollment_calls = []
+try:
+    core.call = lambda *a, **k: enrollment_calls.append((a[1], k)) or {}
+    for argv, sent in (
+        (["status"], ("status", {})), (["waitlist"], ("waitlist", {})),
+        (["courses", "--search", "a b", "--slot", "5", "--type", "lab", "--section", "S1"],
+         ("courses", {"search": "a b", "slot": "5", "type": "lab", "section": "S1"})),
+        (["check", "XX 101", "--section", "S1"],
+         ("check", {"code": "XX 101", "section": "S1"})),
+        (["history", "--course", "XX 101"], ("history", {"course": "XX 101"})),
+    ):
+        status, body = run("enrollment", *argv)
+        check(status == 0 and enrollment_calls[-1] == sent,
+              f"enrollment {argv} reached core as {enrollment_calls[-1:]!r}")
+finally:
+    core.call = canonical_call
+fails_with(["enrollment"], 200)
+fails_with(["enrollment", "check"], 201)
 
 
 # --- a CliError carries detail only when there is one ----------------------
