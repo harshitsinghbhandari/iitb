@@ -34,11 +34,12 @@ import getpass
 import json
 import re
 import sys
+import time
 import traceback
 from datetime import date, datetime, timezone
 from importlib import metadata
 
-from . import config, core, metrics
+from . import STARTED, config, core, metrics
 from . import asc_help, enrollment_help
 from .errors import CliError
 
@@ -67,7 +68,7 @@ commands:
   downloads    Download a file by url using the operator's own identity, and
                configure where downloaded files are written.
   metrics      Report how many times each iitb command has been run on this
-               machine, and clear that record.
+               machine and where the run log is, and clear both.
   version      Report the installed iitb and iitb-core versions.
   verify       Report who this build of iitb was made for, and its terms.
 
@@ -1021,47 +1022,62 @@ nowhere else, never into a repository, and treat what is inside it as theirs.
 METRICS_HELP = """
 usage: iitb metrics [--reset]
 
-Report how many times each iitb command has been run on this machine.
+Report how many times each iitb command has been run on this machine, and
+where the log of individual runs is.
 
 options:
   --reset
-      Forget every count and delete the file. Reports how many runs were
+      Forget every count and delete the run log. Reports how many runs were
       forgotten. There is no undo, and there is nowhere else the numbers
       exist to be recovered from.
 
   {"ok": true, "data": {"commands": {"<command path>": <count>, ...},
                         "total": <count>, "file": <path>,
-                        "counting": true}}
+                        "log": <path>, "counting": true}}
 
 A command path is the command as you would type it with dots instead of
 spaces: "moodle.courses", "placements.blog.posts", "mail.list".
 
-This is a local counter and nothing else. It is a small JSON file of command
-names and numbers under ~/.config/iitb/, on this machine, written by this CLI
-as it dispatches and read back by this command. Nothing sends it anywhere:
-there is no endpoint, no upload, no account, no flag that turns sending on,
-and no code in this CLI that could send it. It is not telemetry, and it is
-not the beginning of any.
+"log" is a file this command names and does not read: one JSON object per
+line, appended as each run ends, oldest first.
 
-It records what was run, never what was asked. A count is keyed by the
-command path alone. No argument, no flag value, no search text, no folder
-name, no address, no filename, and nothing that came back from a portal is
-stored, so the file is safe to hand to anyone.
+  {"start": "<ISO time with offset>", "command": "<command path>",
+   "ms": <duration>, "exit": <exit code>, "error": <error code>}
+
+"error" is there only when the run failed; an interrupted run is 105. "ms"
+runs from the moment this package starts loading to the moment the answer has
+been printed, so it includes loading the CLI and any wait for a portal or for
+something typed at a prompt, and leaves out the Python startup before it and
+the shutdown after it. --help, --version and a command line that does not
+parse resolve no command and are not logged, and a process killed outright
+leaves no line. At 2 MB the log moves to the same name with ".1" added,
+replacing the one before, so there are never more than two files.
+
+These are local records and nothing else. They are two kinds of small file
+under ~/.config/iitb/, on this machine, written by this CLI. Nothing sends it
+anywhere: there is no endpoint, no upload, no account, no flag that turns
+sending on, and no code in this CLI that could send it. It is not telemetry,
+and it is not the beginning of any.
+
+They record what was run, never what was asked. A run is named by its command
+path alone. No argument, no flag value, no search text, no folder name, no
+address, no filename, and nothing that came back from a portal is stored, so
+both files are safe to hand to anyone.
 
 "counting" is false when IITB_NO_METRICS is set in the environment. Set it to
-anything non-empty and no command increments anything. This readout still
+anything non-empty and nothing is counted or logged. This readout still
 works with it set, because reading a file is not counting, and nothing else
 about the CLI changes.
 
-Counting never affects a command. It happens on the way to the work, it is no
-part of any answer, and every failure it can have is swallowed: a command
-prints the same object and exits the same code whether the count was written,
-could not be written, or was switched off. `--reset` is the exception, because
-clearing them is something you asked for: it fails with error 192 if the file
-is there and will not go.
+Neither affects a command. They are no part of any answer, and every failure
+they can have is swallowed: a command prints the same object and exits the
+same code whether the files were written, could not be written, or were
+switched off. `--reset` is the exception, because clearing them is something
+you asked for: it fails with error 192 if a file is there and will not go.
 
 This command is not itself counted. A readout that was the loudest entry in
-its own report would be worth nothing to read.
+its own report would be worth nothing to read. It is logged like any other
+run, so after a reset the log holds one line: the reset.
 """
 
 VERSION_HELP = """
@@ -1889,13 +1905,7 @@ def build_parser() -> Parser:
     _build_enrollment(top)
     _build_downloads(top)
 
-    # The readout does not count itself, which is what `command_path=None`
-    # says: `record` is handed nothing and does nothing. A command whose whole
-    # job is to report the counts would otherwise be the loudest entry in
-    # them, and `--reset` would report having cleared the run that was the
-    # reset.
     counts = make(top, "metrics", METRICS_HELP, report_metrics)
-    counts.set_defaults(command_path=None)
     hidden(counts, "--reset", action="store_true")
 
     make(top, "version", VERSION_HELP, report_version)
@@ -2206,7 +2216,9 @@ def internal_error(exc: BaseException) -> CliError:
     return CliError(INTERNAL_ERROR, detail=detail)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None, started: tuple[float, float] | None = None
+) -> int:
     """One JSON object on stdout and one exit code, on every path there is.
 
     `dispatch` owns the failures that have a code. This layer owns the ones
@@ -2215,20 +2227,28 @@ def main(argv: list[str] | None = None) -> int:
     at a non-zero code from somewhere below. Each becomes error 105 at exit 1,
     so what a consumer reads is always a name it can branch on rather than a
     parse error on nothing.
+
+    That also makes it the one place that sees how every run ended, so the run
+    log is written here, once the answer is out.
     """
+    started = started or (time.time(), time.monotonic())
+    ran: dict = {}  # what `dispatch` learned: the command, and the error code
     try:
-        return dispatch(argv)
+        status = dispatch(argv, ran)
     except BaseException as exc:  # noqa: BLE001 - the last resort, on purpose
+        ran["error"] = INTERNAL_ERROR
         try:
             emit({"ok": False, "error": internal_error(exc).as_error()})
         except Exception:  # noqa: BLE001 - stdout itself is gone; nothing to do
             pass
         # 105's exit code, written out rather than read from the registry: the
         # one path that must not depend on anything else still working.
-        return 1
+        status = 1
+    metrics.log(ran.get("command"), started, status, ran.get("error"))
+    return status
 
 
-def dispatch(argv: list[str] | None) -> int:
+def dispatch(argv: list[str] | None, ran: dict) -> int:
     try:
         args = build_parser().parse_args(argv)
         # Counted here, before the work rather than after it, because the
@@ -2237,13 +2257,20 @@ def dispatch(argv: list[str] | None) -> int:
         # never an argument value, it writes nowhere but the operator's own
         # laptop, and it swallows every failure it can have: nothing below
         # this line may depend on it, and stdout must not know it happened.
-        metrics.record(getattr(args, "command_path", None))
+        #
+        # The readout does not count itself: a command whose whole job is to
+        # report the counts would be the loudest entry in them, and `--reset`
+        # would report having cleared the run that was the reset.
+        ran["command"] = args.command_path
+        if args.handler is not report_metrics:
+            metrics.record(args.command_path)
         emit({"ok": True, "data": args.handler(args)})
         return 0
     except Answered as answer:  # --version, produced during the parse
         emit({"ok": True, "data": answer.data})
         return 0
     except CliError as err:
+        ran["error"] = err.code
         emit({"ok": False, "error": err.as_error()})
         return err.exit_code
     except SystemExit as exc:  # --help printed its text and stopped
@@ -2253,7 +2280,7 @@ def dispatch(argv: list[str] | None) -> int:
 
 
 def run() -> None:
-    sys.exit(main())
+    sys.exit(main(started=STARTED))
 
 
 if __name__ == "__main__":

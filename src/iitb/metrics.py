@@ -1,59 +1,78 @@
-"""A local count of how many times each command has been run.
+"""A local count of how many times each command has been run, and a run log.
 
-One number per command path, in one file on the operator's own laptop.
-`iitb moodle courses` adds one to `moodle.courses`, and that is the whole
-feature. There is no session, no event, no schema and no framework here; a
-dict of names to integers is the entire model and is meant to stay that way.
+Two files on the operator's own laptop. `metrics.json` holds one number per
+command path: `iitb moodle courses` adds one to `moodle.courses`.
+`logs/runs.jsonl` holds one line per run, written as the run ends: when it
+started, the command path, how long it took, its exit code, and the error code
+if it failed. That is the whole feature. There is no session, no schema and no
+framework here; a dict of names to integers and a flat file of lines is the
+entire model and is meant to stay that way.
 
 Three properties are the point of it, and each is a constraint rather than a
 nicety:
 
 **Local only. It is not telemetry and it must never become any.** Nothing in
 this module opens a socket, resolves a name, or hands a byte to another
-process, and nothing anywhere in this CLI reads this file except the command
-that prints it. What this CLI tells the institute about itself is that it
-reads the operator's own portals and sends nothing anywhere, and that claim
-is load-bearing: spending it on an analytics number nobody makes a decision
-on would be a bad trade at any price. If a later reader thinks these counts
-could usefully be collected somewhere, the answer is no.
+process. Nothing anywhere in this CLI reads the counts except the command that
+prints them, and nothing in it reads the log at all. What this CLI tells the
+institute about itself is that it reads the operator's own portals and sends
+nothing anywhere, and that claim is load-bearing: spending it on an analytics
+number nobody makes a decision on would be a bad trade at any price. If a
+later reader thinks these counts could usefully be collected somewhere, the
+answer is no.
 
-**It records what was run, never what was asked.** A count is keyed by the
-command path argparse resolved, which is a name out of this repo's own
-command tree. No argument, no flag value, no search text, no folder name, no
-address, no filename, nothing the operator typed and nothing that came back.
-The file is safe to hand to anyone, and that is the test to hold any edit
-here to.
+**It records what was run, never what was asked.** Both files name a run by
+the command path argparse resolved, which is a name out of this repo's own
+command tree, and the log adds only times and numbers to it. No argument, no
+flag value, no search text, no folder name, no address, no filename, nothing
+the operator typed and nothing that came back. Both are safe to hand to
+anyone, and that is the test to hold any edit here to.
 
-**It never changes what a command answers.** Counting is a side effect on the
+**It never changes what a command answers.** Recording is a side effect on the
 way past, so every failure it can have is swallowed: a read-only config
 directory, a full disk, a file somebody replaced with a directory, a home
-directory that cannot be found. A command prints the same object on stdout
-and exits the same code whether the counter was written, could not be
-written, or was switched off.
+directory that cannot be found. A command prints the same object on stdout and
+exits the same code whether the files were written, could not be written, or
+were switched off.
 
-`IITB_NO_METRICS` in the environment switches the counting off. The readout
-still answers with it set, because reading a file is not counting.
+`IITB_NO_METRICS` in the environment switches both off. The readout still
+answers with it set, because reading a file is not counting.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
+from datetime import datetime
 from pathlib import Path
 
 from .config import config_dir
 from .errors import CliError
 
 FILENAME = "metrics.json"
+LOG_FILENAME = "runs.jsonl"
 
-# Any non-empty value switches counting off. Read at call time rather than at
-# import time, so exporting it takes effect on the next command rather than on
-# the next shell.
+# The log is moved aside to one previous file at this size, so the two together
+# stay around 4 MB, which is some 40,000 runs.
+LOG_MAX_BYTES = 2_000_000
+
+# Any non-empty value switches counting and logging off. Read at call time
+# rather than at import time, so exporting it takes effect on the next command
+# rather than on the next shell.
 OPT_OUT = "IITB_NO_METRICS"
 
 
 def path() -> Path:
     return config_dir() / FILENAME
+
+
+def log_path() -> Path:
+    return config_dir() / "logs" / LOG_FILENAME
+
+
+def _previous_log() -> Path:
+    return log_path().with_name(LOG_FILENAME + ".1")
 
 
 def counting() -> bool:
@@ -136,28 +155,80 @@ def record(command_path: str | None) -> None:
         pass
 
 
+def log(
+    command_path: str | None, started: tuple[float, float], status: int, error: int | None
+) -> None:
+    """Append one line for a run that has just ended. Raises nothing, ever.
+
+    `started` is a (wall clock, monotonic) pair. The duration comes from the
+    second, so a clock that is corrected mid-run cannot bend it. `error` is the
+    registry code of a failed run, and the key is absent from a successful one.
+    A run that resolved no command has no name to log under and is dropped.
+
+    One `os.write` to a file opened for append is what keeps runs that finish
+    together from splitting each other's lines: no buffer, and no read back.
+    """
+    if not command_path or not counting():
+        return
+    try:
+        entry = {
+            "start": datetime.fromtimestamp(started[0])
+            .astimezone()
+            .isoformat(timespec="milliseconds"),
+            "command": command_path,
+            "ms": round((time.monotonic() - started[1]) * 1000),
+            "exit": status,
+        }
+        if error is not None:
+            entry["error"] = error
+        target = log_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # ponytail: no lock. Two runs rotating in the same instant can drop the
+        # older file early, and Windows emulates append as a seek and a write,
+        # so two runs ending in the same instant there can lose a line. Lock
+        # the file if this log ever has to be complete.
+        try:
+            if target.stat().st_size >= LOG_MAX_BYTES:
+                target.replace(_previous_log())
+        except FileNotFoundError:  # the first run, or another run just rotated
+            pass
+        line = (json.dumps(entry) + "\n").encode("utf-8")
+        handle = os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(handle, line)
+        finally:
+            os.close(handle)
+    except BaseException:  # noqa: BLE001 - the command has already answered, so
+        pass  # not even a Ctrl-C landing here may change how it exits
+
+
 def clear() -> int:
-    """Delete the counter file. Returns how many runs were forgotten.
+    """Delete the counts and the run log. Returns how many runs were forgotten.
+
+    The log goes first, so a reset that fails has never already thrown away
+    the counts it is reporting on.
 
     The one operation here that reports its failures, and the reason is the
     difference between a side effect and a request: nobody asked for the
-    write in `record`, so its failure is nobody's problem, and somebody did
-    ask for this, so a reset that silently did not happen would be a lie.
+    writes in `record` and `log`, so their failure is nobody's problem, and
+    somebody did ask for this, so a reset that silently did not happen would be a lie.
     """
     forgotten = sum(read().values())
-    try:
-        path().unlink(missing_ok=True)
-    except OSError as exc:
-        raise CliError(192, detail=f"{path()}: {exc}") from exc
+    for file in (_previous_log(), log_path(), path()):
+        try:
+            file.unlink(missing_ok=True)
+        except OSError as exc:
+            raise CliError(192, detail=f"{file}: {exc}") from exc
     return forgotten
 
 
 def summary() -> dict:
-    """The readout payload: the counts, the total, the file, and the switch."""
+    """The readout payload: the counts, the total, both files, and the switch."""
     counts = read()
     return {
         "commands": counts,
         "total": sum(counts.values()),
         "file": str(path()),
+        "log": str(log_path()),
         "counting": counting(),
     }

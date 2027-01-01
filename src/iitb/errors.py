@@ -391,16 +391,16 @@ REGISTRY: dict[int, tuple[str, int, str]] = {
         1,
         "The setting could not be saved under ~/.config/iitb/.",
     ),
-    # Only `iitb metrics --reset` can raise this. Writing a count never can:
-    # counting is a side effect nobody asked for, so a write that fails is
+    # Only `iitb metrics --reset` can raise this. Writing them never can:
+    # recording is a side effect nobody asked for, so a write that fails is
     # swallowed and the command it was riding along with answers as if nothing
     # had happened. Clearing them is a request, and a request that quietly did
     # not happen is worse than one that failed out loud.
     192: (
         "metrics_unwritable",
         1,
-        "The local usage counts under ~/.config/iitb/ could not be cleared, so "
-        "they are still there.",
+        "The local usage counts and run log under ~/.config/iitb/ could not all "
+        "be cleared, so some are still there.",
     ),
     # `iitb downloads fetch` finally uses the rest of the block the setting was
     # given. It is not a portal command, so its failures are not in a portal's

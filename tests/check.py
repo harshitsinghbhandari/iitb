@@ -18,10 +18,14 @@ import atexit
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import types
 from contextlib import redirect_stdout
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -59,9 +63,12 @@ os.environ[HOME_ENV] = _scratch.name
 # directory also holds things the shell never touches, and one of them is a
 # browser profile that rewrites its own caches while it runs, so fingerprinting
 # the directory whole would fail this check whenever the operator happened to
-# have a browser up. Naming the three files keeps the guard about what the
+# have a browser up. Naming the files keeps the guard about what the
 # shell did rather than about what else was happening on the machine.
-SHELL_WRITES = ("metrics.json", "config.json", "logs/internal-error.log")
+SHELL_WRITES = (
+    "metrics.json", "config.json", "logs/internal-error.log",
+    "logs/runs.jsonl", "logs/runs.jsonl.1",
+)
 
 
 def real_state() -> tuple | None:
@@ -905,7 +912,8 @@ with tempfile.TemporaryDirectory() as home:
         check(status == 0, f"metrics: exit {status} != 0")
         check(
             body.get("data") == {
-                "commands": {}, "total": 0, "file": str(counter), "counting": True
+                "commands": {}, "total": 0, "file": str(counter),
+                "log": str(counter.parent / "logs" / "runs.jsonl"), "counting": True
             },
             f"metrics on a fresh machine returned {body.get('data')}",
         )
@@ -1194,6 +1202,169 @@ with tempfile.TemporaryDirectory() as home:
         else:
             os.environ[HOME_ENV] = real_home
 
+# --- the run log: one line per run, on every way a run can end --------------
+# Same promises as the counter, plus the ones a log adds: the line says how the
+# run really ended, the file stays bounded, and two runs finishing together
+# leave two whole lines.
+
+with tempfile.TemporaryDirectory() as home:
+    real_home = os.environ.get(HOME_ENV)
+    os.environ[HOME_ENV] = home
+    os.environ.pop(metrics.OPT_OUT, None)
+    log = Path(home) / ".config" / "iitb" / "logs" / "runs.jsonl"
+    previous = log.with_name("runs.jsonl.1")
+    canonical_call, canonical_max = core.call, metrics.LOG_MAX_BYTES
+
+    def lines(file=log):
+        text = file.read_text(encoding="utf-8") if file.exists() else ""
+        return [json.loads(line) for line in text.splitlines()]
+
+    def raising(exc):
+        def call(*a, **k):
+            raise exc
+        return call
+
+    try:
+        # Each way out: what the core does, and the exit and error it logs as.
+        private = "a-private-phrase"
+        argv = ["mail", "list", "--mailbox", "Some Folder", "--search", private]
+        for label, outcome, expected in [
+            ("success", lambda *a, **k: {"subject": private}, {"exit": 0}),
+            ("a CliError", raising(CliError(110, detail=private)),
+             {"exit": REGISTRY[110][1], "error": 110}),
+            ("an unexpected exception", raising(RuntimeError(private)),
+             {"exit": 1, "error": 105}),
+            ("an interrupt", raising(KeyboardInterrupt()), {"exit": 1, "error": 105}),
+        ]:
+            log.unlink(missing_ok=True)
+            core.call = outcome
+            status, _ = run(*argv)
+            logged = lines()
+            check(len(logged) == 1, f"{label}: logged {len(logged)} lines, not 1")
+            entry = logged[0] if logged else {}
+            start, ms = entry.pop("start", ""), entry.pop("ms", None)
+            check(
+                entry == {"command": "mail.list", **expected},
+                f"{label}: logged as {entry}",
+            )
+            check(entry.get("exit") == status, f"{label}: logged exit is not the real one")
+            check(type(ms) is int and 0 <= ms < 60_000, f"{label}: duration is {ms!r}")
+            check(
+                bool(start) and datetime.fromisoformat(start).utcoffset() is not None,
+                f"{label}: start {start!r} carries no offset",
+            )
+            text = log.read_text(encoding="utf-8") if log.exists() else ""
+            for typed in (private, "Some Folder"):
+                check(typed not in text, f"{label}: the run log recorded {typed!r}")
+        core.call = lambda *a, **k: {}
+        if os.name != "nt":
+            check(log.stat().st_mode & 0o777 == 0o600, "the run log is not 0600")
+
+        # The duration is the run's own, and covers the handler.
+        core.call = lambda *a, **k: time.sleep(0.05) or {}
+        run(*argv)
+        check(lines()[-1]["ms"] >= 45, "the logged duration does not cover the work")
+        core.call = lambda *a, **k: {}
+
+        # No command resolved, so nothing ran and nothing is logged.
+        before = log.read_bytes()
+        for unresolved in (["--help"], ["mail", "list", "--help"], ["--version"], [],
+                           ["nonsense"], ["mail", "list", "--nonsense", private]):
+            run(*unresolved)
+            check(log.read_bytes() == before, f"{unresolved} wrote to the run log")
+
+        # The opt-out covers the log as well as the counts.
+        os.environ[metrics.OPT_OUT] = "1"
+        run(*argv)
+        del os.environ[metrics.OPT_OUT]
+        check(log.read_bytes() == before, f"{metrics.OPT_OUT} did not stop the run log")
+
+        # Unwritable in two ways, and neither shows on stdout or in the exit
+        # code. The file standing where the directory goes works as any user.
+        expected_out = raw(*argv)
+        log.unlink()
+        log.mkdir()
+        check(raw(*argv) == expected_out, "an unwritable run log changed the answer")
+        shutil.rmtree(log.parent)
+        log.parent.write_text("in the way", encoding="utf-8")
+        check(raw(*argv) == expected_out, "an unwritable log directory changed the answer")
+        log.parent.unlink()
+
+        # Rotation: one previous file, each at most one line over the limit,
+        # and nothing lost at the moment of rotating.
+        metrics.LOG_MAX_BYTES = 300
+        for count in range(1, 60):
+            run(*argv)
+            if count == 5:
+                check(len(lines()) + len(lines(previous)) == 5, "rotating lost a line")
+        metrics.LOG_MAX_BYTES = canonical_max
+        check(
+            sorted(item.name for item in log.parent.iterdir()) == [log.name, previous.name],
+            "rotation left something other than the log and one previous file",
+        )
+        for file in (log, previous):
+            check(0 < file.stat().st_size < 300 + 200, f"{file.name} outgrew the limit")
+            check(all("command" in entry for entry in lines(file)), f"{file.name} is damaged")
+
+        # The readout names the log, and --reset takes both files with it. What
+        # is left is the reset's own line, because it is a run like any other.
+        status, body = run("metrics")
+        check(body["data"].get("log") == str(log), "the readout does not name the run log")
+        check(lines()[-1]["command"] == "metrics", "the readout was not logged")
+        status, body = run("metrics", "--reset")
+        check(status == 0, f"--reset with a run log exited {status}")
+        check(not previous.exists(), "--reset left the previous run log behind")
+        check(
+            [entry["command"] for entry in lines()] == ["metrics"],
+            "--reset did not clear the run log",
+        )
+
+        # A log that will not go is a failed reset, and the counts survive it.
+        run(*argv)
+        log.unlink()
+        log.mkdir()
+        fails_with(["metrics", "--reset"], 192)
+        check(metrics.read() != {}, "a reset that failed on the log still took the counts")
+        log.rmdir()
+
+        # Real processes, finishing on top of one another.
+        program = (
+            "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+            "from iitb import metrics\n"
+            "for _ in range(200): metrics.log('mail.list', (0.0, 0.0), 0, None)"
+        )
+        source_dir = str(Path(cli.__file__).resolve().parent.parent)
+        writers = [
+            subprocess.Popen([sys.executable, "-c", program, source_dir]) for _ in range(8)
+        ]
+        check(all(writer.wait() == 0 for writer in writers), "a concurrent writer failed")
+        # ponytail: Windows has no atomic append through this call, so the count
+        # is only promised elsewhere. See `metrics.log`.
+        if os.name != "nt":
+            check(len(lines()) == 1600, f"1600 concurrent runs left {len(lines())} lines")
+
+        # The installed entry point, whole: it measures from the package import.
+        log.unlink()
+        program = (
+            "import sys; sys.path.insert(0, sys.argv.pop(1)); import iitb, time; "
+            "time.sleep(0.05); from iitb.cli import run; run()"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", program, source_dir, "verify"], capture_output=True
+        )
+        check(done.returncode == 0 and not done.stderr, "the entry point did not run clean")
+        check(
+            [entry["command"] for entry in lines()] == ["verify"] and lines()[0]["ms"] >= 45,
+            "the entry point does not measure from the package import",
+        )
+    finally:
+        core.call, metrics.LOG_MAX_BYTES = canonical_call, canonical_max
+        os.environ.pop(metrics.OPT_OUT, None)
+        if real_home is None:
+            os.environ.pop(HOME_ENV, None)
+        else:
+            os.environ[HOME_ENV] = real_home
+
 # Counting is local, and the only guard that can say so in a public file is
 # the shape one: this module may not name a url, a host, or anything that
 # sends. The banned-import check over `src` covers the rest.
@@ -1466,6 +1637,6 @@ if failures:
     sys.exit(1)
 print(
     "ok: envelope, exit codes, error mapping, the core handshake, parsing, "
-    "help, downloads, local run counts, version, no secret in argv, and one "
+    "help, downloads, local run counts, the run log, version, no secret in argv, and one "
     "object on every exit path"
 )
