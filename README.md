@@ -51,24 +51,44 @@ non-zero exit.
 are the two numbers a bug report needs. `iitb --version` answers the same
 object and points back at the command.
 
-## The run counter
+## The run counter and the run log
 
 `iitb metrics` reports how many times each command has been run on this
-machine, and `iitb metrics --reset` forgets it.
+machine and where the log of individual runs is, and `iitb metrics --reset`
+forgets both.
 
-**It is local and it is not telemetry.** The counts are a small JSON file of
-command names and numbers under `~/.config/iitb/`, on that machine, and
-nothing sends them anywhere: there is no endpoint, no upload, no account, no
-flag that turns sending on, and no code in this repo that could send them.
-Set `IITB_NO_METRICS` to anything non-empty and nothing is counted at all.
+The log is `~/.config/iitb/logs/runs.jsonl`, one line appended as each run
+ends, however it ends:
 
-It records what was run and never what was asked. A count is keyed by the
+```
+{"start": "2027-01-01T18:04:11.382+05:30", "command": "asc.catalog", "ms": 2140, "exit": 0}
+{"start": "2027-01-01T18:05:02.907+05:30", "command": "mail.list", "ms": 312, "exit": 1, "error": 105}
+```
+
+`error` is the registry code and is there only when the run failed; an
+interrupted run is 105. `ms` comes from a monotonic clock and runs from the
+moment the `iitb` package starts loading to the moment the answer has been
+printed. It includes loading the CLI and any wait for a portal or at a prompt,
+and leaves out the Python startup before it and the shutdown after it.
+`--help`, `--version` and a command line that does not parse resolve no
+command and are not logged, and a process killed outright leaves no line. At
+2 MB the log becomes `runs.jsonl.1`, replacing the previous one, so the two
+together stay around 4 MB.
+
+**It is local and it is not telemetry.** The counts and the log are small
+files under `~/.config/iitb/`, on that machine, and nothing sends them
+anywhere: there is no endpoint, no upload, no account, no flag that turns
+sending on, and no code in this repo that could send them. Set
+`IITB_NO_METRICS` to anything non-empty and nothing is counted or logged at
+all.
+
+They record what was run and never what was asked. A run is named by its
 command path alone, `moodle.courses` or `placements.blog.posts`, so no
 argument, flag value, search term, folder name, address or filename is ever
-stored and the file is safe to hand to anyone. Counting is a side effect on
-the way past and every failure it can have is swallowed: a command prints the
-same object and exits the same code whether the count was written, could not
-be written, or was switched off.
+stored and both files are safe to hand to anyone. Recording is a side effect
+on the way past and every failure it can have is swallowed: a command prints
+the same object and exits the same code whether the files were written, could
+not be written, or were switched off.
 
 Counts are read back with their keys stripped and merged, so a file that
 somehow holds one command's runs split across two rows adds them together
@@ -126,15 +146,14 @@ python3 tests/check.py
 
 No dependencies, no network, no browser, and no core needed. It runs entirely
 against a scratch home directory, so it never reads or writes the state under
-your own `~/.config/iitb/`, and it checks that it did not. It covers what
-this repo owns: the envelope, the error-code registry, the exit-code mapping,
+your own `~/.config/iitb/`, and it checks that it did not. It covers what this
+repo owns: the envelope, the error-code registry, the exit-code mapping,
 argument parsing, that no command anywhere in the tree accepts a secret as an
 argument, that no institute hostname or url is in the source, that the run
-counter stores command names and nothing that was typed and cannot change
-what a command prints, and that every `--help` in the tree prints its block
-verbatim. Portal behaviour is verified
-live against the real thing, because that is the only place it can be verified
-honestly.
+counter and the run log store command names and nothing that was typed and
+cannot change what a command prints, and that every `--help` in the tree
+prints its block verbatim. Portal behaviour is verified live against the real
+thing, because that is the only place it can be verified honestly.
 
 ## Layout
 
@@ -143,7 +162,7 @@ src/iitb/cli.py      the command tree, the help text, dispatch
 src/iitb/errors.py   the error-code registry: code, name, exit code, message
 src/iitb/core.py     the one seam into the implementation core
 src/iitb/config.py   settings under ~/.config/iitb/
-src/iitb/metrics.py  the local run counter under ~/.config/iitb/
+src/iitb/metrics.py  the local run counter and run log under ~/.config/iitb/
 ```
 
 No portal knowledge lives in this repo, and none ever will. No hostname, no
