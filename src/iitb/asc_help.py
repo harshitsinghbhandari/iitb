@@ -250,6 +250,11 @@ course detail credit join. Current strength is unavailable on this page and
 is null in these rows. --brief skips the credit join. Bare catalog keeps
 its group summary.
 
+"restrictions" lists each course's registration rules, also with --brief:
+batchYear, department, program, allowed and overridable. An empty list
+means the course has no restrictions. "restrictions_text" is only the
+portal's link text, "View" when there are rules.
+
 Catalog group and detail reads share one daily request counter with export
 and other counted ASC reads. The default ceiling is 10,000 requests per day;
 reads are paced at about one request per second.
@@ -346,6 +351,9 @@ options:
 A single course can carry several rows, one per rule group; read them all
 before concluding who a course is open to. Rows also carry "group", the
 section heading they were listed under.
+
+These rules cover pre-registration only. For registration restrictions, read
+"restrictions" in `iitb asc catalog --dept <group>`.
 
 This is the portal's published criteria table for everyone, not a statement
 about the operator's own eligibility. Do not report "you are eligible"
