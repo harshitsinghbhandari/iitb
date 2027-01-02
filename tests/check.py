@@ -1330,8 +1330,9 @@ with tempfile.TemporaryDirectory() as home:
         # Real processes, finishing on top of one another.
         program = (
             "import sys; sys.path.insert(0, sys.argv.pop(1)); "
-            "from iitb import metrics\n"
-            "for _ in range(200): metrics.log('mail.list', (0.0, 0.0), 0, None)"
+            "import time; from iitb import metrics\n"
+            # A real clock: Windows cannot convert a local time at the epoch.
+            "for _ in range(200): metrics.log('mail.list', (time.time(), 0.0), 0, None)"
         )
         source_dir = str(Path(cli.__file__).resolve().parent.parent)
         writers = [
